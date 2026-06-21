@@ -27,13 +27,22 @@ For each row:
 Rows are pulled in id-ordered batches so a poison row never blocks
 subsequent rows; failures are logged and the run continues.
 
-## Build
+## Build & run
 
-Requires JDK 17+ and the Gradle wrapper (or any local Gradle 8.x).
+Requires JDK 17+ and Gradle.
+
+Run directly from source:
 
 ```bash
-./gradlew clean shadowJar
-# Produces: build/libs/avro-retry-utility-1.0.0-all.jar
+gradle run
+```
+
+Or build a runnable distribution (launcher script + libs under
+`build/install/avro-retry-utility/`):
+
+```bash
+gradle installDist
+./build/install/avro-retry-utility/bin/avro-retry-utility
 ```
 
 ## Configure
@@ -42,8 +51,7 @@ Edit `src/main/resources/application.properties`, or override at runtime
 with an external file:
 
 ```bash
-java -Dconfig=/etc/avro-retry/app.properties \
-     -jar build/libs/avro-retry-utility-1.0.0-all.jar
+gradle run -Dconfig=/etc/avro-retry/app.properties
 ```
 
 Or with individual JVM flags / env vars (env names are UPPER_SNAKE_CASE):
@@ -53,7 +61,7 @@ DB_URL=jdbc:postgresql://db.internal:5432/orders \
 DB_USER=app \
 DB_PASSWORD='***' \
 SCHEMA_REGISTRY_URL=https://schema-registry.internal:8081 \
-java -jar build/libs/avro-retry-utility-1.0.0-all.jar
+gradle run
 ```
 
 ### Key settings
@@ -75,10 +83,10 @@ java -jar build/libs/avro-retry-utility-1.0.0-all.jar
 Always sanity-check on a sample before writing files:
 
 ```bash
-java -Ddry.run=true \
+gradle run \
+     -Ddry.run=true \
      -Dfilter.where="type = 'order-created'" \
-     -Dbatch.size=50 \
-     -jar build/libs/avro-retry-utility-1.0.0-all.jar
+     -Dbatch.size=50
 ```
 
 ## Exit codes
