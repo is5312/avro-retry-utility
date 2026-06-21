@@ -1,0 +1,72 @@
+plugins {
+    id 'java'
+    id 'application'
+    id 'com.github.johnrengelman.shadow' version '8.1.1'
+}
+
+group   = 'com.jeff'
+version = '1.0.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(11)
+    }
+}
+
+repositories {
+    mavenCentral()
+    // Confluent artifacts live in their own repo
+    maven { url 'https://packages.confluent.io/maven/' }
+}
+
+ext {
+    avroVersion      = '1.11.3'
+    confluentVersion = '7.5.1'
+    postgresVersion  = '42.7.3'
+    hikariVersion    = '5.1.0'
+    slf4jVersion     = '2.0.13'
+    logbackVersion   = '1.4.14'
+    jacksonVersion   = '2.17.0'
+}
+
+dependencies {
+    // Apache Avro core
+    implementation "org.apache.avro:avro:${avroVersion}"
+
+    // Confluent Schema Registry client (HTTP fetch of schemas by id)
+    implementation "io.confluent:kafka-schema-registry-client:${confluentVersion}"
+    implementation "io.confluent:kafka-avro-serializer:${confluentVersion}"
+
+    // PostgreSQL JDBC + connection pool
+    implementation "org.postgresql:postgresql:${postgresVersion}"
+    implementation "com.zaxxer:HikariCP:${hikariVersion}"
+
+    // Jackson for JSON post-processing
+    implementation "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
+
+    // Logging
+    implementation "org.slf4j:slf4j-api:${slf4jVersion}"
+    implementation "ch.qos.logback:logback-classic:${logbackVersion}"
+}
+
+application {
+    mainClass = 'com.jeff.avroretry.AvroRetryApp'
+}
+
+// Build a single fat jar via shadow: build/libs/avro-retry-utility-1.0.0-all.jar
+shadowJar {
+    archiveClassifier.set('all')
+    mergeServiceFiles()
+    manifest {
+        attributes 'Main-Class': 'com.jeff.avroretry.AvroRetryApp'
+    }
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
+}
+
+// Convenience: `gradle run` picks up -Dconfig=path/to/app.properties
+run {
+    systemProperties System.properties
+}
