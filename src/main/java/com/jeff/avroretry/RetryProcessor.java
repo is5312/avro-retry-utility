@@ -4,7 +4,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -14,10 +18,9 @@ import java.util.List;
 
 /**
  * Pulls rows from job_msg_retry in id-ordered batches, deserializes the AVRO
- * byte_message to JSON, and overwrites byte_message with the UTF-8 JSON bytes.
- *
- * Each batch runs in its own transaction so a poison row does not roll back
- * previously successful conversions.
+ * byte_message to JSON, and writes each record to its own file in the
+ * configured output directory ({@code <id>.json}). The source table is
+ * never mutated.
  */
 public class RetryProcessor {
 
@@ -30,6 +33,7 @@ public class RetryProcessor {
     private final int batchSize;
     private final String extraWhere;
     private final boolean dryRun;
+    private final Path outputDir;
 
     public RetryProcessor(DataSource ds, AvroJsonDeserializer deserializer, AppConfig cfg) {
         this.ds = ds;
@@ -39,13 +43,20 @@ public class RetryProcessor {
         this.batchSize  = cfg.getInt("batch.size", 500);
         this.extraWhere = cfg.get("filter.where", "");
         this.dryRun     = cfg.getBool("dry.run", false);
+        this.outputDir  = Path.of(cfg.get("output.dir", "./output/retry-records"));
     }
 
     /** Runs to completion: keeps pulling batches until none remain. */
-    public Stats run() throws SQLException {
+    public Stats run() throws SQLException, IOException {
         Stats stats = new Stats();
-        long cursor = Long.MIN_VALUE;
 
+        if (!dryRun) {
+            Files.createDirectories(outputDir);
+            log.info("Writing deserialized records to {} (one file per record)",
+                    outputDir.toAbsolutePath());
+        }
+
+        long cursor = Long.MIN_VALUE;
         while (true) {
             List<Row> batch = fetchBatch(cursor);
             if (batch.isEmpty()) break;
@@ -93,52 +104,36 @@ public class RetryProcessor {
         return rows;
     }
 
-    private void processBatch(List<Row> batch, Stats stats) throws SQLException {
-        String updateSql = "UPDATE " + qualifiedTable()
-                + " SET byte_message = ? WHERE id = ?";
+    private void processBatch(List<Row> batch, Stats stats) throws IOException {
+        for (Row r : batch) {
+            stats.processed++;
+            if (r.byteMessage == null || r.byteMessage.length == 0) {
+                log.warn("Row id={} has empty byte_message; skipping", r.id);
+                stats.skipped++;
+                continue;
+            }
 
-        try (Connection c = ds.getConnection();
-             PreparedStatement ps = c.prepareStatement(updateSql)) {
+            String json;
+            try {
+                json = deserializer.toJson(r.byteMessage);
+            } catch (Exception e) {
+                log.error("Deserialization failed for id={} type={} workflow={} step={}: {}",
+                        r.id, r.type, r.workflowName, r.stepName, e.getMessage());
+                stats.failed++;
+                continue;
+            }
 
-            int queued = 0;
-            for (Row r : batch) {
-                stats.processed++;
-                if (r.byteMessage == null || r.byteMessage.length == 0) {
-                    log.warn("Row id={} has empty byte_message; skipping", r.id);
-                    stats.skipped++;
-                    continue;
-                }
-
-                String json;
-                try {
-                    json = deserializer.toJson(r.byteMessage);
-                } catch (Exception e) {
-                    log.error("Deserialization failed for id={} type={} workflow={} step={}: {}",
-                            r.id, r.type, r.workflowName, r.stepName, e.getMessage());
-                    stats.failed++;
-                    continue;
-                }
-
-                if (dryRun) {
-                    log.info("[dry-run] id={} -> {}", r.id,
-                            json.length() > 200 ? json.substring(0, 200) + "..." : json);
-                    stats.ok++;
-                    continue;
-                }
-
-                ps.setBytes(1, json.getBytes(StandardCharsets.UTF_8));
-                ps.setLong(2, r.id);
-                ps.addBatch();
-                queued++;
+            if (dryRun) {
+                log.info("[dry-run] id={} -> {}", r.id,
+                        json.length() > 200 ? json.substring(0, 200) + "..." : json);
                 stats.ok++;
+                continue;
             }
 
-            if (!dryRun && queued > 0) {
-                ps.executeBatch();
-                c.commit();
-            } else {
-                c.rollback();
-            }
+            Path out = outputDir.resolve(r.id + ".json");
+            Files.write(out, json.getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            stats.ok++;
         }
     }
 

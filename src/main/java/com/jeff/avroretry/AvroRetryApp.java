@@ -15,11 +15,12 @@ public class AvroRetryApp {
         long start = System.currentTimeMillis();
         AppConfig cfg = AppConfig.load();
 
-        log.info("Starting AVRO retry utility (dryRun={}, batchSize={}, table={}.{})",
+        log.info("Starting AVRO retry utility (dryRun={}, batchSize={}, table={}.{}, outputDir={})",
                 cfg.getBool("dry.run", false),
                 cfg.getInt("batch.size", 500),
                 cfg.get("db.schema", "public"),
-                cfg.get("db.table", "job_msg_retry"));
+                cfg.get("db.table", "job_msg_retry"),
+                cfg.get("output.dir", "./output/retry-records"));
 
         DataSource ds = DataSourceFactory.create(cfg);
         try (AvroJsonDeserializer deser = new AvroJsonDeserializer(cfg)) {
